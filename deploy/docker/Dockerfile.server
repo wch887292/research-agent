@@ -1,0 +1,33 @@
+# 后端镜像：多阶段构建，运行镜像只带生产依赖
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+# 先只拷依赖清单，最大化利用 Docker 层缓存
+COPY package.json ./
+COPY apps/server/package.json ./apps/server/
+COPY apps/web/package.json ./apps/web/
+RUN npm install --no-audit --no-fund
+
+# 再拷源码并编译
+COPY apps/server ./apps/server
+RUN npm --workspace apps/server run build
+
+FROM node:20-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+
+COPY package.json ./
+COPY apps/server/package.json ./apps/server/
+RUN npm install --omit=dev --workspace apps/server --no-audit --no-fund \
+    && npm cache clean --force
+
+COPY --from=builder /app/apps/server/dist ./apps/server/dist
+
+# 不用 root 跑业务
+USER node
+EXPOSE 8802
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8802/api/health/live || exit 1
+
+CMD ["node", "apps/server/dist/index.js"]

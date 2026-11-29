@@ -1,0 +1,16 @@
+### 计算节点
+node_modules
+dist
+.git
+logs
+tmp
+*.log
+
+### 本地产物与备份
+.runtime
+data
+exports
+coverage
+.env
+.env.*
+!apps/server/.env.example

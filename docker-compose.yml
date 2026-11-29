@@ -1,0 +1,120 @@
+# 科研辅助 Agent · 本地/单机部署编排
+#
+# 用法：
+#   cp apps/server/.env.example apps/server/.env   # 按需改值
+#   docker compose up -d --build
+#   浏览器打开 http://localhost:8080
+#
+# 说明：当前代码只用到 server + web，postgres/redis/minio 为 M2~M3 预留，
+#       已按 M2 的预期端口与账号配好，接入时改代码即可，不用再动编排。
+
+name: research-agent
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.server
+    image: research-agent/server:0.2.0
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 8802
+      LOG_LEVEL: info
+      # 生产必须给真实域名，禁止 *
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      TRUST_PROXY: "true"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-research_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-research}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      REDIS_URL: redis://redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minio}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-change_me}
+      MINIO_BUCKET: ${MINIO_BUCKET:-research-agent}
+      LLM_API_BASE: ${LLM_API_BASE:-https://your-llm-gateway.example.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:?生产环境必须设置 LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_API_BASE: ${EMBEDDING_API_BASE:-https://your-llm-gateway.example.com/v1}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:?生产环境必须设置随机 JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      # 依赖起来后再打开就绪探针
+      CHECK_POSTGRES: ${CHECK_POSTGRES:-false}
+      CHECK_REDIS: ${CHECK_REDIS:-false}
+      CHECK_MINIO: ${CHECK_MINIO:-false}
+    ports:
+      - "8802:8802"
+    networks: [app]
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.web
+    image: research-agent/web:0.2.0
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    networks: [app]
+
+  # ---------- 以下为 M2/M3 预留，当前代码尚未连接 ----------
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-research_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-research}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-research} -d ${POSTGRES_DB:-research_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [app]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [app]
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change_me}
+    ports:
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [app]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+
+networks:
+  app:
+    driver: bridge

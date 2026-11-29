@@ -1,0 +1,26 @@
+{
+  "name": "research-agent",
+  "private": true,
+  "version": "0.2.0",
+  "description": "科研辅助 Agent：文献检索/简报/文献库/AI 综述/Idea 生成/反馈学习 + 激光加工/增材制造领域",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "npm --workspace apps/server run dev",
+    "dev:web": "npm --workspace apps/web run dev",
+    "build": "npm --workspaces --if-present run build",
+    "start": "npm --workspace apps/server run start",
+    "typecheck": "npm --workspaces --if-present run typecheck",
+    "check": "npm run typecheck && npm run build && npm run smoke",
+    "smoke": "tsx scripts/m1-smoke.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.16.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

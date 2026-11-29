@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 类型检查 + 构建 + 烟测
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装依赖
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 构建
+        run: npm run build
+
+      - name: 启动后端并跑烟测
+        env:
+          NODE_ENV: test
+          LOG_LEVEL: warn
+          CORS_ORIGINS: http://localhost:5174
+        run: |
+          # 准备一份可用的 .env（CI 里没有任何真实密钥）
+          cp apps/server/.env.example apps/server/.env
+          node apps/server/dist/index.js & echo $! > server.pid
+
+          # 等服务起来
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8802/api/health/live > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+
+          # 同时起前端，验证 Vite 代理链路
+          (npm --workspace apps/web run dev > web.log 2>&1 &)
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5174 > /dev/null 2>&1; then break; fi
+            sleep 1
+          done
+
+          npm run smoke
+
+      - name: 失败时打印日志
+        if: failure()
+        run: |
+          echo '--- web.log ---'; tail -n 50 web.log || true
+          echo '--- server.pid ---'; cat server.pid || true
+
+      - name: 清理
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true
